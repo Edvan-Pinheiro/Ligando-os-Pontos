@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=640, initial-scale=1.0">
+  <link rel="icon" href="imgs/logo.png" type="image">
+  <title>Ligue os Pontos</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      background-color: #23272a;
+      color: #eee;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .container {
+      width: 90%;
+      max-width: 800px;
+      text-align: center;
+    }
+    h1 {
+      margin:0;
+      font-weight: 300;
+      color: #fff;
+    }
+    canvas {
+      background-color: #36393f;
+      border: 1px solid #444;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px #0000004d;
+      margin-bottom: 20px;
+    }
+    button {
+      padding: 10px 20px;
+      margin: 5px;
+      border: none;
+      border-radius: 5px;
+      background-color: #888;
+      color: #fff;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    #stats {
+      margin-top: 20px;
+      padding: 15px;
+      background-color: #2c2f33;
+      border: 1px solid #444;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px #0000004d;
+      font-size: 14px;
+      text-align: left;
+      color: #ddd;
+    }
+    .modal {
+      display: none;
+      position: fixed;
+      z-index: 1000;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      background-color: #000000b3;
+    }
+    .modal-content {
+      background-color: #2c2f33;
+      margin: 10% auto;
+      padding: 20px;
+      border-radius: 10px;
+      width: 90%;
+      max-width: 500px;
+      box-shadow: 0 4px 12px #00000080;
+      color: #eee;
+    }
+    .modal-content h2 {
+      margin-top: 0;
+      font-weight: 300;
+    }
+    .close {
+      color: #aaa;
+      float: right;
+      font-size: 24px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .close:hover {
+      color: #fff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 15px;
+    }
+    th, td {
+      padding: 10px;
+      text-align: left;
+      border-bottom: 1px solid #444;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Ligue os Pontos</h1>
+    <p style="font-size:12px;opacity:0.6">⚠ Se começar a sentir desconforto mental, PARE IMEDIATAMENTE ⚠</p>
+    <canvas id="gameCanvas" width="720" height="480"></canvas>
+    <div>
+      <button onclick="openModal()">Controles</button>
+      <button onclick="undoLastAction()">Desfazer Última Ação</button>
+      <button onclick="resetCanvas()">Resetar Conexões</button>
+    </div>
+    <div id="stats"></div>
+  </div>
+  <div id="modal" class="modal">
+    <div class="modal-content">
+      <span class="close" id="closeModal">&times;</span>
+      <h2>Controles e Regras:</h2><hr>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:130px">Tecla de Atalho</th>
+            <th>Descrição</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Shift + Clique</td>
+            <td>Adiciona um ponto de controle à linha</td>
+          </tr>
+          <tr>
+            <td>D & Clique</td>
+            <td>Ativa/Desativa o modo de remoção; clique em uma linha para removê-la</td>
+          </tr>
+        </tbody>
+      </table>
+      <table style="margin:0">
+        <thead>
+          <tr>
+            <td style="width:30%;text-align:center">Pode:</td>
+            <td style="width:30%;text-align:center">Não pode:</td>
+            <td style="width:30%;text-align:center">Pode sim:</td>
+          </tr>
+        </tbody>
+      </table>
+      <img src="imgs/banner.png" style="width:100%">
+    </div>
+  </div>
+  <script>
+    // Estatísticas
+    let steps = 0;
+    let connectionsStarted = 0;
+    let removalsCount = 0;
+    const startTime = Date.now();
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    let radius = 32; // Bolinhas maiores
+    // Definição dos nós – para canvas 720x480:
+    // Top: y = 120; Bottom: y = 360
+    const nodes = [
+      { x: 200, y: 120,  color: "#BBB",   type: "top", counter: 0 },
+      { x: 360, y: 120,  color: "#BBB", type: "top", counter: 0 },
+      { x: 520, y: 120,  color: "#BBB",  type: "top", counter: 0 },
+      { x: 200, y: 360, color: "#DD342B",   type: "bottom", counter: 3 },
+      { x: 360, y: 360, color: "#018743", type: "bottom", counter: 3 },
+      { x: 520, y: 360, color: "#0086C6",  type: "bottom", counter: 3 }
+    ];
+    let connections = [];
+    let currentConnection = null;
+    let deletionMode = false;
+    // Histórico para desfazer
+    let history = [];
+    function saveState() {
+      history.push({
+        connections: JSON.parse(JSON.stringify(connections)),
+        currentConnection: currentConnection ? JSON.parse(JSON.stringify(currentConnection)) : null,
+        steps: steps,
+        connectionsStarted: connectionsStarted,
+        removalsCount: removalsCount,
+        nodes: JSON.parse(JSON.stringify(nodes))
+      });
+    }
+    function undoLastAction() {
+      if (history.length === 0) return;
+      const lastState = history.pop();
+      connections = lastState.connections;
+      currentConnection = lastState.currentConnection;
+      steps = lastState.steps;
+      connectionsStarted = lastState.connectionsStarted;
+      removalsCount = lastState.removalsCount;
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].counter = lastState.nodes[i].counter;
+      }
+      updateStats();
+      draw();
+    }
+    function pointsEqual(p1, p2) {
+      return Math.abs(p1.x - p2.x) < 0.001 && Math.abs(p1.y - p2.y) < 0.001;
+    }
+    function isInsideNode(x, y, node) {
+      return Math.hypot(node.x - x, node.y - y) <= radius;
+    }
+    function getLineIntersection(p0, p1, p2, p3) {
+      const s1_x = p1.x - p0.x, s1_y = p1.y - p0.y;
+      const s2_x = p3.x - p2.x, s2_y = p3.y - p2.y;
+      const denom = (-s2_x * s1_y + s1_x * s2_y);
+      if (denom === 0) return null;
+      const s = (-s1_y * (p0.x - p2.x) + s1_x * (p0.y - p2.y)) / denom;
+      const t = ( s2_x * (p0.y - p2.y) - s2_y * (p0.x - p2.x)) / denom;
+      if (s >= 0 && s <= 1 && t >= 0 && t <= 1) {
+        const intersect = {
+          x: p0.x + (t * s1_x),
+          y: p0.y + (t * s1_y)
+        };
+        if ((pointsEqual(intersect, p0) || pointsEqual(intersect, p1)) &&
+            (pointsEqual(intersect, p2) || pointsEqual(intersect, p3))) {
+          return null;
+        }
+        return intersect;
+      }
+      return null;
+    }
+    function checkIntersections() {
+      connections.forEach(conn => conn.intersections = []);
+      for (let i = 0; i < connections.length; i++) {
+        const connA = connections[i];
+        for (let j = i + 1; j < connections.length; j++) {
+          const connB = connections[j];
+          for (let a = 0; a < connA.points.length - 1; a++) {
+            const A1 = connA.points[a], A2 = connA.points[a + 1];
+            for (let b = 0; b < connB.points.length - 1; b++) {
+              const B1 = connB.points[b], B2 = connB.points[b + 1];
+              const intersect = getLineIntersection(A1, A2, B1, B2);
+              if (intersect) {
+                connA.intersections.push(intersect);
+                connB.intersections.push(intersect);
+              }
+            }
+          }
+        }
+      }
+    }
+    function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+      const A = px - x1;
+      const B = py - y1;
+      const C = x2 - x1;
+      const D = y2 - y1;
+      const dot = A * C + B * D;
+      const len_sq = C * C + D * D;
+      let param = -1;
+      if (len_sq !== 0) param = dot / len_sq;
+      let xx, yy;
+      if (param < 0) {
+        xx = x1;
+        yy = y1;
+      } else if (param > 1) {
+        xx = x2;
+        yy = y2;
+      } else {
+        xx = x1 + param * C;
+        yy = y1 + param * D;
+      }
+      return Math.hypot(px - xx, py - yy);
+    }
+    // Função para remoção de conexão com ajuste dos contadores
+    function tryDeleteConnection(x, y) {
+      for (let i = 0; i < connections.length; i++) {
+        const conn = connections[i];
+        for (let j = 0; j < conn.points.length - 1; j++) {
+          const p1 = conn.points[j], p2 = conn.points[j + 1];
+          const dist = pointToSegmentDistance(x, y, p1.x, p1.y, p2.x, p2.y);
+          if (dist < 6) {
+            // Se a conexão estiver finalizada, revertemos os contadores:
+            // O primeiro ponto representa o nó inferior e o último o nó superior.
+            if (conn.points.length >= 2 &&
+                typeof conn.points[0].nodeId !== "undefined" &&
+                typeof conn.points[conn.points.length - 1].nodeId !== "undefined") {
+              const bottomIndex = conn.points[0].nodeId;
+              const topIndex = conn.points[conn.points.length - 1].nodeId;
+              nodes[bottomIndex].counter++;// Reposta o ponto no nó inferior
+              nodes[topIndex].counter--;// Remove a conexão do nó superior
+            }
+            saveState();
+            connections.splice(i, 1);
+            removalsCount++;
+            steps++;
+            updateStats();
+            draw();
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    function drawConnection(points, color, intersections) {
+      if (points.length < 2) return;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
+      ctx.stroke();
+      intersections.forEach(pt => {
+        ctx.fillStyle = "#F8C300";
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "black";
+        ctx.stroke();
+      });
+    }
+    function updateStats() {
+      const totalConnections = connections.length;
+      let totalControlPoints = 0;
+      connections.forEach(conn => {
+        totalControlPoints += (conn.points.length - 2);
+      });
+      if (currentConnection) {
+        totalControlPoints += (currentConnection.points.length - 1);
+      }
+      const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
+      const statsDiv = document.getElementById("stats");
+      statsDiv.innerHTML = `
+        <p><strong>Passos:</strong> ${steps}</p>
+        <p><strong>Conexões Iniciadas:</strong> ${connectionsStarted}</p>
+        <p><strong>Conexões Finalizadas:</strong> ${totalConnections}</p>
+        <p><strong>Total de Pontos de Controle:</strong> ${totalControlPoints}</p>
+        <p><strong>Conexões Removidas:</strong> ${removalsCount}</p>
+        <p><strong>Tempo de Jogo:</strong> ${elapsedSeconds} segundos</p>
+        <p><strong>Modo de Remoção:</strong> ${deletionMode ? "Ativado" : "Desativado"}</p>
+      `;
+    }
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      connections.forEach(conn => {
+        drawConnection(conn.points, conn.color, conn.intersections);
+      });
+      if (currentConnection) {
+        const pts = currentConnection.points.slice();
+        if (currentConnection.tempPoint) {
+          pts.push(currentConnection.tempPoint);
+        }
+        drawConnection(pts, currentConnection.color, []);
+      }
+      // Desenha os nós com seus contadores e ajusta a borda dos nós superiores
+      nodes.forEach(node => {
+        ctx.fillStyle = node.color;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        if (node.type === "top") {
+          ctx.strokeStyle = (node.counter >= 3) ? "white" : "black";
+        } else {
+          ctx.strokeStyle = "white";
+        }
+        ctx.stroke();
+        ctx.fillStyle = (node.type === "top") ? "black" : "white";
+        ctx.font = "bold 18px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(node.counter, node.x, node.y);
+      });
+    }
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (deletionMode) {
+        if (tryDeleteConnection(x, y)) {
+          deletionMode = false;
+          updateStats();
+          return;
+        }
+      }
+      if (!currentConnection) {
+        const bottomNode = nodes.find(n => n.type === "bottom" && isInsideNode(x, y, n));
+        if (bottomNode && bottomNode.counter > 0) {
+          saveState();
+          bottomNode.counter--;
+          connectionsStarted++;
+          currentConnection = {
+            points: [{ x: bottomNode.x, y: bottomNode.y, nodeId: nodes.indexOf(bottomNode) }],
+            color: bottomNode.color,
+            fromBottom: bottomNode
+          };
+          steps++;
+        }
+      } else {
+        const topNode = nodes.find(n => n.type === "top" && isInsideNode(x, y, n));
+        if (topNode) {
+          // Verifica se o nó superior já atingiu o limite de conexões
+          if (topNode.counter >= 3) {
+            alert("Este nó superior já atingiu o limite de conexões (3).");
+            return;
+          }
+          // Verifica se já existe uma conexão com a mesma cor neste nó superior
+          let exists = false;
+          const topNodeIndex = nodes.indexOf(topNode);
+          connections.forEach(conn => {
+            if (conn.points.length > 0 &&
+                typeof conn.points[conn.points.length - 1].nodeId !== "undefined" &&
+                conn.points[conn.points.length - 1].nodeId === topNodeIndex &&
+                conn.color === currentConnection.color) {
+              exists = true;
+            }
+          });
+          if (exists) {
+            alert("Este nó superior já possui uma conexão desta cor!");
+            return;
+          }
+          // Finaliza a conexão
+          saveState();
+          currentConnection.points.push({ x: topNode.x, y: topNode.y, nodeId: topNodeIndex });
+          connections.push(currentConnection);
+          topNode.counter++;
+          currentConnection = null;
+          steps++;
+          checkIntersections();
+        } else if (e.shiftKey) {
+          saveState();
+          currentConnection.points.push({ x: x, y: y });
+          steps++;
+        }
+      }
+      updateStats();
+      draw();
+    });
+    canvas.addEventListener("mousemove", (e) => {
+      if (currentConnection) {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        currentConnection.tempPoint = { x: x, y: y };
+        draw();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key.toLowerCase() === "d") {
+        deletionMode = !deletionMode;
+        updateStats();
+      }
+    });
+    function resetCanvas() {
+      saveState();
+      connections = [];
+      currentConnection = null;
+      nodes.forEach(node => {
+        if (node.type === "top") {
+          node.counter = 0;
+        } else {
+          node.counter = 3;
+        }
+      });
+      steps++;
+      updateStats();
+      draw();
+    }
+    // Modal de Controles
+    const modal = document.getElementById("modal");
+    const closeModalButton = document.getElementById("closeModal");
+    function openModal() {
+      modal.style.display = "block";
+    }
+    closeModalButton.onclick = function() {
+      modal.style.display = "none";
+    }
+    window.onclick = function(event) {
+      if (event.target == modal) {
+        modal.style.display = "none";
+      }
+    }
+    updateStats();
+    draw();
+  </script>
+</body>
+</html>
